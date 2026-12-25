@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "research-source-agent"
+version = "0.1.0"
+description = "Approval-first public-feed research sourcing agent"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+research-agent = "research_agent.cli:main"
+
+[tool.setuptools]
+packages = ["research_agent"]

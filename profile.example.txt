@@ -1,0 +1,9 @@
+# Replace this example with your real information before using /prepare.
+# Do not include passwords, private client data, or unnecessary personal details.
+Name: Your Name
+Skills: research, source verification, content writing, fact-checking
+Experience: describe only experience you actually have
+Portfolio: https://your-public-portfolio.example
+Typical scope: research briefs, source summaries, content editing
+Availability: your real availability
+Rate or rate range: your real rate, if you want to discuss it

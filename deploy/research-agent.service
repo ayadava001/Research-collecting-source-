@@ -1,0 +1,22 @@
+[Unit]
+Description=Research Source Agent (Telegram long polling)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/research-agent
+EnvironmentFile=/opt/research-agent/.env
+ExecStart=/usr/bin/python3 -m research_agent bot
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/research-agent/data
+
+[Install]
+WantedBy=multi-user.target
