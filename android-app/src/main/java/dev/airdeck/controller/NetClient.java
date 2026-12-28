@@ -62,10 +62,23 @@ public class NetClient {
                 udpSocket = new DatagramSocket();
                 udpAddr = InetAddress.getByName(host);
                 connected = true;
-                if (listener != null) listener.onStatus(true, "Connected");
+                String statusMsg = "PC CONNECTED";
+                try {
+                    s.setSoTimeout(800);
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                    String line = br.readLine();
+                    if (line != null && line.contains("\"hid\":false")) {
+                        statusMsg = "PC DRY-RUN (NO UINPUT)";
+                    }
+                    s.setSoTimeout(0);
+                } catch (Exception ignored) {
+                    try { s.setSoTimeout(0); } catch (Exception ignored2) {}
+                }
+                if (listener != null) listener.onStatus(true, statusMsg);
             } catch (Exception e) {
                 connected = false;
-                if (listener != null) listener.onStatus(false, "Offline");
+                if (listener != null) listener.onStatus(false, "OFFLINE");
             }
         });
     }

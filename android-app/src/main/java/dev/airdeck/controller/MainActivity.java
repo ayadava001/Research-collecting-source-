@@ -28,7 +28,7 @@ public class MainActivity extends Activity implements AirDeckView.HostCallback {
         prefs = getSharedPreferences("airdeck_v2", MODE_PRIVATE);
 
         net = new NetClient((connected, msg) -> runOnUiThread(() -> {
-            if (deck != null) deck.showNotice(connected ? "PC CONNECTED" : "OFFLINE");
+            if (deck != null) deck.showNotice(msg != null && !msg.isEmpty() ? msg : (connected ? "PC CONNECTED" : "OFFLINE"));
         }));
 
         mic = new MicStreamer(net, level -> runOnUiThread(() -> {

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -28,16 +29,16 @@ const (
 
 	synReport = 0x00
 
-	relX     = 0x00
-	relY     = 0x01
+	relX      = 0x00
+	relY      = 0x01
 	relHWheel = 0x06
-	relWheel = 0x08
+	relWheel  = 0x08
 
 	btnLeft   = 0x110
 	btnRight  = 0x111
 	btnMiddle = 0x112
 
-	busVirtual = 0x06
+	busUSB = 0x03
 
 	uiSetEvBit   = 0x40045564
 	uiSetKeyBit  = 0x40045565
@@ -73,7 +74,7 @@ type keyMapEntry struct {
 	shift bool
 }
 
-// Complete US keycode table (Linux input-event-codes.h)
+// US keycode table (Linux input-event-codes.h)
 var namedKeys = map[string]uint16{
 	"esc": 1, "escape": 1,
 	"1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11,
@@ -138,12 +139,6 @@ func charToKey(r rune) (keyMapEntry, bool) {
 	return keyMapEntry{}, false
 }
 
-type UInputDevice struct {
-	mu     sync.Mutex
-	file   *os.File
-	dryRun bool
-}
-
 func ioctl(fd, req, arg uintptr) error {
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, req, arg)
 	if errno != 0 {
@@ -152,13 +147,44 @@ func ioctl(fd, req, arg uintptr) error {
 	return nil
 }
 
-func newUInputDevice(dryRun bool) (*UInputDevice, error) {
-	if dryRun {
-		return &UInputDevice{dryRun: true}, nil
-	}
+func openUInputKeyboard() (*os.File, error) {
 	f, err := os.OpenFile("/dev/uinput", os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open /dev/uinput (%w). Run ./setup-fedora45.sh or use --dry-run", err)
+		return nil, err
+	}
+	fd := f.Fd()
+	if err := ioctl(fd, uiSetEvBit, evKey); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := ioctl(fd, uiSetEvBit, evSyn); err != nil {
+		f.Close()
+		return nil, err
+	}
+	for code := uintptr(1); code <= 248; code++ {
+		if err := ioctl(fd, uiSetKeyBit, code); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	var setup uinputSetup
+	setup.id = inputID{bustype: busUSB, vendor: 0x1d6b, product: 0x0a11, version: 2}
+	copy(setup.name[:], "AirDeck Virtual Keyboard")
+	if err := ioctl(fd, uiDevSetup, uintptr(unsafe.Pointer(&setup))); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := ioctl(fd, uiDevCreate, 0); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func openUInputMouse() (*os.File, error) {
+	f, err := os.OpenFile("/dev/uinput", os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
 	}
 	fd := f.Fd()
 	if err := ioctl(fd, uiSetEvBit, evKey); err != nil {
@@ -173,19 +199,21 @@ func newUInputDevice(dryRun bool) (*UInputDevice, error) {
 		f.Close()
 		return nil, err
 	}
-	// Register keyboard keys + mouse buttons
-	for code := uintptr(1); code <= 248; code++ {
-		_ = ioctl(fd, uiSetKeyBit, code)
-	}
 	for _, btn := range []uintptr{btnLeft, btnRight, btnMiddle} {
-		_ = ioctl(fd, uiSetKeyBit, btn)
+		if err := ioctl(fd, uiSetKeyBit, btn); err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
 	for _, rel := range []uintptr{relX, relY, relWheel, relHWheel} {
-		_ = ioctl(fd, uiSetRelBit, rel)
+		if err := ioctl(fd, uiSetRelBit, rel); err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
 	var setup uinputSetup
-	setup.id = inputID{bustype: busVirtual, vendor: 0x1d6b, product: 0x0a1d, version: 1}
-	copy(setup.name[:], "AirDeck Virtual HID")
+	setup.id = inputID{bustype: busUSB, vendor: 0x1d6b, product: 0x0a12, version: 2}
+	copy(setup.name[:], "AirDeck Virtual Mouse")
 	if err := ioctl(fd, uiDevSetup, uintptr(unsafe.Pointer(&setup))); err != nil {
 		f.Close()
 		return nil, err
@@ -194,12 +222,39 @@ func newUInputDevice(dryRun bool) (*UInputDevice, error) {
 		f.Close()
 		return nil, err
 	}
-	time.Sleep(120 * time.Millisecond)
-	return &UInputDevice{file: f}, nil
+	return f, nil
 }
 
-func (d *UInputDevice) emit(typ, code uint16, value int32) {
-	if d.dryRun || d.file == nil {
+type UInputDevice struct {
+	mu      sync.Mutex
+	kbd     *os.File
+	mouse   *os.File
+	dryRun  bool
+	errOnce sync.Once
+	moves   uint64
+}
+
+func newUInputDevice(dryRun bool) (*UInputDevice, error) {
+	if dryRun {
+		return &UInputDevice{dryRun: true}, nil
+	}
+	kbd, err := openUInputKeyboard()
+	if err != nil {
+		return nil, fmt.Errorf("keyboard /dev/uinput failed: %w", err)
+	}
+	mouse, err := openUInputMouse()
+	if err != nil {
+		_ = ioctl(kbd.Fd(), uiDevDestroy, 0)
+		_ = kbd.Close()
+		return nil, fmt.Errorf("mouse /dev/uinput failed: %w", err)
+	}
+	// Give systemd-udevd / libinput / Wayland compositor time to bind both devices
+	time.Sleep(250 * time.Millisecond)
+	return &UInputDevice{kbd: kbd, mouse: mouse}, nil
+}
+
+func (d *UInputDevice) writeEv(f *os.File, typ, code uint16, value int32) {
+	if d.dryRun || f == nil {
 		return
 	}
 	var ev inputEvent
@@ -207,27 +262,34 @@ func (d *UInputDevice) emit(typ, code uint16, value int32) {
 	ev.code = code
 	ev.value = value
 	buf := (*[24]byte)(unsafe.Pointer(&ev))[:]
-	_, _ = d.file.Write(buf)
+	if _, err := f.Write(buf); err != nil {
+		d.errOnce.Do(func() {
+			log.Printf("[ERROR] /dev/uinput write failed: %v", err)
+		})
+	}
 }
 
-func (d *UInputDevice) sync() {
-	d.emit(evSyn, synReport, 0)
+func (d *UInputDevice) sync(f *os.File) {
+	d.writeEv(f, evSyn, synReport, 0)
 }
 
 func (d *UInputDevice) TapKey(code uint16, shift bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if shift {
-		d.emit(evKey, namedKeys["lshift"], 1)
-		d.sync()
+		d.writeEv(d.kbd, evKey, namedKeys["lshift"], 1)
+		d.sync(d.kbd)
+		time.Sleep(2 * time.Millisecond)
 	}
-	d.emit(evKey, code, 1)
-	d.sync()
-	d.emit(evKey, code, 0)
-	d.sync()
+	d.writeEv(d.kbd, evKey, code, 1)
+	d.sync(d.kbd)
+	time.Sleep(3 * time.Millisecond)
+	d.writeEv(d.kbd, evKey, code, 0)
+	d.sync(d.kbd)
 	if shift {
-		d.emit(evKey, namedKeys["lshift"], 0)
-		d.sync()
+		time.Sleep(2 * time.Millisecond)
+		d.writeEv(d.kbd, evKey, namedKeys["lshift"], 0)
+		d.sync(d.kbd)
 	}
 }
 
@@ -238,22 +300,22 @@ func (d *UInputDevice) KeyState(code uint16, down bool) {
 	if down {
 		val = 1
 	}
-	d.emit(evKey, code, val)
-	d.sync()
+	d.writeEv(d.kbd, evKey, code, val)
+	d.sync(d.kbd)
 }
 
 func (d *UInputDevice) Hotkey(codes []uint16) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, c := range codes {
-		d.emit(evKey, c, 1)
-		d.sync()
-		time.Sleep(4 * time.Millisecond)
+		d.writeEv(d.kbd, evKey, c, 1)
+		d.sync(d.kbd)
+		time.Sleep(6 * time.Millisecond)
 	}
 	for i := len(codes) - 1; i >= 0; i-- {
-		d.emit(evKey, codes[i], 0)
-		d.sync()
-		time.Sleep(3 * time.Millisecond)
+		d.writeEv(d.kbd, evKey, codes[i], 0)
+		d.sync(d.kbd)
+		time.Sleep(4 * time.Millisecond)
 	}
 }
 
@@ -261,7 +323,7 @@ func (d *UInputDevice) TypeText(s string) {
 	for _, r := range s {
 		if entry, ok := charToKey(r); ok {
 			d.TapKey(entry.code, entry.shift)
-			time.Sleep(3 * time.Millisecond)
+			time.Sleep(4 * time.Millisecond)
 		}
 	}
 }
@@ -270,24 +332,28 @@ func (d *UInputDevice) MoveMouse(dx, dy int32) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if dx != 0 {
-		d.emit(evRel, relX, dx)
+		d.writeEv(d.mouse, evRel, relX, dx)
 	}
 	if dy != 0 {
-		d.emit(evRel, relY, dy)
+		d.writeEv(d.mouse, evRel, relY, dy)
 	}
-	d.sync()
+	d.sync(d.mouse)
+	n := atomic.AddUint64(&d.moves, 1)
+	if n == 1 || n%50 == 0 {
+		log.Printf("[MOUSE] move #%d (dx=%d dy=%d)", n, dx, dy)
+	}
 }
 
 func (d *UInputDevice) Scroll(dx, dy int32) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if dy != 0 {
-		d.emit(evRel, relWheel, dy)
+		d.writeEv(d.mouse, evRel, relWheel, dy)
 	}
 	if dx != 0 {
-		d.emit(evRel, relHWheel, dx)
+		d.writeEv(d.mouse, evRel, relHWheel, dx)
 	}
-	d.sync()
+	d.sync(d.mouse)
 }
 
 func (d *UInputDevice) Click(button, action string) {
@@ -302,32 +368,39 @@ func (d *UInputDevice) Click(button, action string) {
 	defer d.mu.Unlock()
 	switch action {
 	case "down":
-		d.emit(evKey, code, 1)
-		d.sync()
+		d.writeEv(d.mouse, evKey, code, 1)
+		d.sync(d.mouse)
 	case "up":
-		d.emit(evKey, code, 0)
-		d.sync()
+		d.writeEv(d.mouse, evKey, code, 0)
+		d.sync(d.mouse)
 	case "double":
 		for i := 0; i < 2; i++ {
-			d.emit(evKey, code, 1)
-			d.sync()
-			d.emit(evKey, code, 0)
-			d.sync()
+			d.writeEv(d.mouse, evKey, code, 1)
+			d.sync(d.mouse)
+			time.Sleep(6 * time.Millisecond)
+			d.writeEv(d.mouse, evKey, code, 0)
+			d.sync(d.mouse)
 			time.Sleep(45 * time.Millisecond)
 		}
 	default:
-		d.emit(evKey, code, 1)
-		d.sync()
-		d.emit(evKey, code, 0)
-		d.sync()
+		d.writeEv(d.mouse, evKey, code, 1)
+		d.sync(d.mouse)
+		time.Sleep(6 * time.Millisecond)
+		d.writeEv(d.mouse, evKey, code, 0)
+		d.sync(d.mouse)
 	}
 }
 
 func (d *UInputDevice) Close() {
-	if d.file != nil {
-		_ = ioctl(d.file.Fd(), uiDevDestroy, 0)
-		_ = d.file.Close()
-		d.file = nil
+	if d.kbd != nil {
+		_ = ioctl(d.kbd.Fd(), uiDevDestroy, 0)
+		_ = d.kbd.Close()
+		d.kbd = nil
+	}
+	if d.mouse != nil {
+		_ = ioctl(d.mouse.Fd(), uiDevDestroy, 0)
+		_ = d.mouse.Close()
+		d.mouse = nil
 	}
 }
 
@@ -350,6 +423,7 @@ func (m *PipeWireMic) startIfNeeded() {
 	}
 	path, err := exec.LookPath("pw-cat")
 	if err != nil {
+		log.Printf("[MIC] pw-cat not found (install pipewire-utils)")
 		return
 	}
 	args := []string{"--playback", "--raw", "--format", "s16", "--rate", "16000", "--channels", "1"}
@@ -364,6 +438,7 @@ func (m *PipeWireMic) startIfNeeded() {
 	}
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
+		log.Printf("[MIC] failed to start pw-cat: %v", err)
 		return
 	}
 	m.cmd = cmd
@@ -415,7 +490,6 @@ type Packet struct {
 	Dx     float64  `json:"dx,omitempty"`
 	Dy     float64  `json:"dy,omitempty"`
 	Active bool     `json:"active,omitempty"`
-	Seq    string   `json:"seq,omitempty"`
 	T      int64    `json:"t,omitempty"`
 }
 
@@ -464,7 +538,7 @@ func localIPs() []string {
 func handleControlConn(conn net.Conn, hid *UInputDevice, mic *PipeWireMic) {
 	defer conn.Close()
 	remote := conn.RemoteAddr().String()
-	log.Printf("[LINK] Phone connected: %s", remote)
+	log.Printf("[LINK] Phone connected: %s (hid=%v)", remote, !hid.dryRun)
 	_ = json.NewEncoder(conn).Encode(map[string]any{
 		"type": "welcome",
 		"host": "fedora-45",
@@ -476,6 +550,7 @@ func handleControlConn(conn net.Conn, hid *UInputDevice, mic *PipeWireMic) {
 	for scanner.Scan() {
 		var p Packet
 		if err := json.Unmarshal(scanner.Bytes(), &p); err != nil {
+			log.Printf("[WARN] bad JSON: %s", scanner.Text())
 			continue
 		}
 		switch p.Type {
@@ -487,9 +562,7 @@ func handleControlConn(conn net.Conn, hid *UInputDevice, mic *PipeWireMic) {
 				r := []rune(p.Key)[0]
 				if entry, ok := charToKey(r); ok {
 					hid.TapKey(entry.code, entry.shift)
-					if hid.dryRun {
-						log.Printf("[KEY] %q", p.Key)
-					}
+					log.Printf("[KEY] %q (code=%d shift=%v live=%v)", p.Key, entry.code, entry.shift, !hid.dryRun)
 					continue
 				}
 			}
@@ -502,9 +575,7 @@ func handleControlConn(conn net.Conn, hid *UInputDevice, mic *PipeWireMic) {
 				default:
 					hid.TapKey(code, false)
 				}
-				if hid.dryRun {
-					log.Printf("[KEY] %s (%s)", k, p.Action)
-				}
+				log.Printf("[KEY] %s (code=%d action=%s live=%v)", k, code, p.Action, !hid.dryRun)
 			}
 		case "shortcut":
 			raw := p.Keys
@@ -515,19 +586,18 @@ func handleControlConn(conn net.Conn, hid *UInputDevice, mic *PipeWireMic) {
 			if len(codes) > 0 {
 				hid.Hotkey(codes)
 			}
-			log.Printf("[SHORTCUT] %s -> %v", p.Label, raw)
+			log.Printf("[SHORTCUT] %s -> %v (live=%v)", p.Label, raw, !hid.dryRun)
 		case "text":
 			hid.TypeText(p.Text)
-			log.Printf("[TEXT] %q", p.Text)
+			log.Printf("[TEXT] %q (live=%v)", p.Text, !hid.dryRun)
 		case "mouse_move":
 			hid.MoveMouse(int32(p.Dx), int32(p.Dy))
 		case "mouse_click":
 			hid.Click(p.Button, p.Action)
-			if hid.dryRun {
-				log.Printf("[MOUSE] %s %s", p.Button, p.Action)
-			}
+			log.Printf("[MOUSE] click %s %s (live=%v)", p.Button, p.Action, !hid.dryRun)
 		case "mouse_scroll":
 			hid.Scroll(int32(p.Dx), int32(p.Dy))
+			log.Printf("[MOUSE] scroll dx=%.0f dy=%.0f", p.Dx, p.Dy)
 		case "mic_state":
 			log.Printf("[MIC] active=%v", p.Active)
 			if !p.Active {
@@ -554,14 +624,13 @@ func runAudioUDP(port int, mic *PipeWireMic) {
 			continue
 		}
 		pcm := buf[:n]
-		// Ensure 16-bit alignment
 		if len(pcm)%2 == 1 {
 			pcm = pcm[:len(pcm)-1]
 		}
 		packets++
-		if packets%100 == 1 && mic.dryRun {
+		if packets == 1 || packets%150 == 0 {
 			sample := int16(binary.LittleEndian.Uint16(pcm[:2]))
-			log.Printf("[MIC] UDP audio packet #%d (%d bytes, s0=%d)", packets, n, sample)
+			log.Printf("[MIC] UDP packet #%d (%d bytes, s0=%d)", packets, n, sample)
 		}
 		mic.WritePCM(pcm)
 	}
@@ -576,8 +645,13 @@ func main() {
 
 	hid, err := newUInputDevice(*dryRun)
 	if err != nil {
-		log.Printf("[WARN] %v", err)
-		log.Printf("[WARN] Falling back to --dry-run mode.")
+		fmt.Println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+		fmt.Printf("  ERROR: %v\n", err)
+		fmt.Println("  FIX:   Run with sudo for instant test:")
+		fmt.Println("           sudo ~/.local/share/airdeck/airdeck-fedora")
+		fmt.Println("         OR run ./setup-fedora45.sh (no logout needed with ACL)")
+		fmt.Println("  Continuing in DRY-RUN mode (phone input will only log)...")
+		fmt.Println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!")
 		hid, _ = newUInputDevice(true)
 	}
 	defer hid.Close()
@@ -594,18 +668,21 @@ func main() {
 	defer ln.Close()
 
 	fmt.Println("===================================================")
-	fmt.Println("  AirDeck Native PC Daemon (Fedora 45 / Wayland)")
+	fmt.Println("  AirDeck Native PC Daemon v2.1 (Fedora 45)")
 	fmt.Println("===================================================")
-	fmt.Printf("  Input backend : %s\n", map[bool]string{true: "DRY-RUN (no /dev/uinput)", false: "Linux /dev/uinput (Wayland + X11)"}[hid.dryRun])
+	if hid.dryRun {
+		fmt.Println("  Input backend : DRY-RUN (NOT controlling PC!)")
+	} else {
+		fmt.Println("  Input backend : LIVE (/dev/uinput split Keyboard + Mouse)")
+	}
 	fmt.Printf("  Control TCP   : port %d\n", *ctrlPort)
-	fmt.Printf("  Audio UDP     : port %d (16 kHz s16le mono -> %s)\n", *audioPort, *micTarget)
-	fmt.Println("  Enter one of these IPs inside the AirDeck Android app:")
+	fmt.Printf("  Audio UDP     : port %d -> %s\n", *audioPort, *micTarget)
+	fmt.Println("  Enter one of these IPs inside AirDeck on your phone:")
 	for _, ip := range localIPs() {
 		fmt.Printf("    -> %s\n", ip)
 	}
 	fmt.Println("===================================================")
 
-	// Clean shutdown on Ctrl+C / SIGTERM
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
