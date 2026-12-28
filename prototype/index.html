@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="AirDeck — Futuristic offline phone-to-PC keyboard, mouse, microphone, and rearrangeable finger-pattern shortcut controller built for Redmi 14C 5G." />
+  <meta name="theme-color" content="#0d1117" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>AirDeck — Redmi 14C 5G PC Controller Prototype</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-blueprint">
+  <div class="workspace">
+    <!-- Top Control Bar (hidden on narrow landscape phones via toggle or compact mode) -->
+    <header class="host-bar" id="hostBar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>AirDeck</h1>
+          <p class="subtitle">Redmi 14C 5G · 171.88 × 77.80 × 8.22 mm · Offline</p>
+        </div>
+      </div>
+
+      <div class="host-controls">
+        <div class="segmented" role="group" aria-label="Visual Mode">
+          <button type="button" class="seg-btn is-active" data-theme="blueprint" id="btnThemeBlueprint">Prototype</button>
+          <button type="button" class="seg-btn" data-theme="futuristic" id="btnThemeFuturistic">Futuristic</button>
+        </div>
+
+        <button type="button" class="pill-btn" id="btnToggleArrange" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
+          Arrange Keys
+        </button>
+
+        <button type="button" class="pill-btn" id="btnTogglePattern" aria-pressed="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="18" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="19" cy="12" r="2"/><path d="M6.5 16.5L10.5 8M13.5 7.5L17.5 10.5"/></svg>
+          Pattern Chords
+        </button>
+
+        <span class="conn-badge" id="connBadge" title="Offline PC Bridge Status">
+          <span class="conn-dot"></span>
+          <span id="connLabel">Demo Mode</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Stage: True-Ratio Redmi 14C 5G Landscape Phone -->
+    <main class="stage">
+      <section class="phone-wrap" aria-label="Redmi 14C 5G Landscape Controller">
+        <div class="dim-ruler dim-ruler-top" aria-hidden="true">
+          <span></span>
+          <strong>171.88 mm (6.77 in)</strong>
+          <span></span>
+        </div>
+
+        <div class="phone-row">
+          <div class="dim-ruler dim-ruler-side" aria-hidden="true">
+            <span></span>
+            <strong>77.80 mm</strong>
+            <span></span>
+          </div>
+
+          <div class="phone-chassis" id="phoneChassis">
+            <!-- Physical Redmi 14C 5G details -->
+            <div class="phone-camera" aria-hidden="true"></div>
+            <div class="phone-speaker" aria-hidden="true"></div>
+
+            <!-- Interactive Screen Surface -->
+            <div class="phone-screen" id="phoneScreen">
+              <!-- Subtle Blueprint Arc & Millimeter Guides (visible in Prototype/Arrange mode) -->
+              <svg class="guide-layer" viewBox="0 0 1000 452" preserveAspectRatio="none" aria-hidden="true">
+                <path class="arc-guide" d="M 215 268 Q 490 60 765 205" />
+                <text class="guide-caption" x="490" y="34" text-anchor="middle">FINGER PATTERNING ARC</text>
+              </svg>
+
+              <!-- Live Pattern Trail Canvas -->
+              <svg class="pattern-layer" id="patternSvg" viewBox="0 0 1000 452" preserveAspectRatio="none" aria-hidden="true">
+                <polyline id="patternLine" points="" />
+              </svg>
+
+              <!-- Top-Left Settings Gear (Exact from sketch: "setting to change shortcut") -->
+              <button
+                type="button"
+                class="sketch-settings-btn"
+                id="btnSettings"
+                title="Settings — Change & Arrange Shortcuts"
+                aria-label="Open settings to change shortcuts"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 3v18M3 12h18M5.64 5.64l12.72 12.72M18.36 5.64L5.64 18.36" />
+                </svg>
+              </button>
+
+              <!-- Subtle HUD Strip inside top-right of phone screen -->
+              <div class="screen-hud" id="screenHud">
+                <span class="hud-chip" id="hudLayer">L1 · General</span>
+                <button type="button" class="hud-chip hud-mic-chip" id="hudMicChip" title="Toggle Microphone">
+                  <span class="mic-dot"></span>
+                  <span id="hudMicText">MIC OFF</span>
+                </button>
+                <button type="button" class="hud-chip hud-mouse-chip" id="hudMouseChip" title="Open Trackpad">
+                  MOUSE
+                </button>
+              </div>
+
+              <!-- Dynamic Toast / Pattern Readout inside phone -->
+              <div class="screen-toast" id="screenToast" role="status" aria-live="polite"></div>
+
+              <!-- Arrange Mode Banner -->
+              <div class="arrange-banner" id="arrangeBanner">
+                <span>DRAG ANY KEY TO MOVE · TAP TO EDIT</span>
+                <button type="button" id="btnDoneArrange">Done</button>
+              </div>
+
+              <!-- All Rearrangeable Controls Rendered Here -->
+              <div class="keys-canvas" id="keysCanvas"></div>
+
+              <!-- Drawer 1: Typing Bar (Alphabetic + Numbers + Symbols) -->
+              <div class="overlay-sheet typing-sheet" id="typingSheet" hidden>
+                <div class="sheet-bar">
+                  <div class="sheet-title">
+                    <span>Typing Bar · Alphabetic &amp; Numbers</span>
+                  </div>
+                  <div class="sheet-actions">
+                    <button type="button" class="mini-btn" id="btnVoiceType" title="Voice-to-Text Dictation">Dictate</button>
+                    <button type="button" class="mini-btn" id="btnOpenMouseFromType">Mouse</button>
+                    <button type="button" class="mini-btn is-close" id="btnCloseTyping">Close</button>
+                  </div>
+                </div>
+                <div class="type-input-row">
+                  <input type="text" id="liveTextInput" placeholder="Type here to send text to PC..." autocomplete="off" />
+                  <button type="button" class="send-btn" id="btnSendText">Send</button>
+                </div>
+                <div class="keyboard-grid" id="keyboardGrid"></div>
+              </div>
+
+              <!-- Drawer 2: Trackpad / Mouse Control -->
+              <div class="overlay-sheet mouse-sheet" id="mouseSheet" hidden>
+                <div class="sheet-bar">
+                  <div class="sheet-title"><span>Trackpad &amp; Mouse</span></div>
+                  <div class="sheet-actions">
+                    <button type="button" class="mini-btn" id="btnOpenTypeFromMouse">Keyboard</button>
+                    <button type="button" class="mini-btn is-close" id="btnCloseMouse">Close</button>
+                  </div>
+                </div>
+                <div class="mouse-layout">
+                  <div class="trackpad" id="trackpad" aria-label="Touch trackpad surface">
+                    <div class="trackpad-hint">Slide to move cursor · Tap to click</div>
+                    <div class="trackpad-cursor" id="trackpadCursor"></div>
+                  </div>
+                  <div class="scroll-strip" id="scrollStrip" aria-label="Scroll wheel strip">
+                    <span>▲</span>
+                    <small>SCRL</small>
+                    <span>▼</span>
+                  </div>
+                </div>
+                <div class="mouse-buttons">
+                  <button type="button" id="btnMouseLeft">Left Click</button>
+                  <button type="button" id="btnMouseMiddle">Middle</button>
+                  <button type="button" id="btnMouseRight">Right Click</button>
+                </div>
+              </div>
+
+              <!-- Drawer 3: Live Microphone Panel -->
+              <div class="overlay-sheet mic-sheet" id="micSheet" hidden>
+                <div class="sheet-bar">
+                  <div class="sheet-title"><span>Phone → PC Microphone</span></div>
+                  <div class="sheet-actions">
+                    <button type="button" class="mini-btn" id="btnMicDictate">Voice-to-Text</button>
+                    <button type="button" class="mini-btn is-close" id="btnCloseMic">Close</button>
+                  </div>
+                </div>
+                <div class="mic-body">
+                  <button type="button" class="mic-big-btn" id="btnMicToggle" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                      <rect x="9" y="3" width="6" height="11" rx="3" />
+                      <path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" />
+                    </svg>
+                    <span id="micBigLabel">Tap to Speak</span>
+                  </button>
+                  <div class="mic-meter-wrap">
+                    <canvas id="micCanvas" width="380" height="72"></canvas>
+                    <p class="mic-note" id="micNote">Offline Audio Stream ready (16 kHz PCM). Demo mode visualizes simulated waveform if mic access isn't active.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="chassis-note">Thickness: 8.22 mm (0.32 in) · Landscape ratio 2.21 : 1</div>
+      </section>
+
+      <!-- Live PC Output Simulator Panel -->
+      <aside class="pc-monitor" id="pcMonitor" aria-label="PC Receiver Simulator">
+        <div class="monitor-head">
+          <h2>PC Receiver Monitor</h2>
+          <button type="button" class="mini-btn" id="btnClearLog">Clear</button>
+        </div>
+        <div class="pc-screen">
+          <div class="pc-cursor" id="pcCursor"></div>
+          <div class="pc-typed" id="pcTyped">Tap the typing bar, swipe across finger rings, or move the trackpad to preview PC input here…</div>
+          <div class="pc-active-badge" id="pcActiveBadge">READY</div>
+        </div>
+        <div class="monitor-metrics">
+          <div><small>Layer</small><strong id="metricLayer">L1</strong></div>
+          <div><small>Mic</small><strong id="metricMic">Muted</strong></div>
+          <div><small>Link</small><strong id="metricLink">Local Demo</strong></div>
+        </div>
+        <ul class="event-log" id="eventLog" aria-label="Recent events"></ul>
+      </aside>
+    </main>
+
+    <!-- Settings & Customization Drawer -->
+    <aside class="settings-drawer" id="settingsDrawer" hidden aria-label="Shortcut and Layout Settings">
+      <div class="drawer-head">
+        <h2>Settings · Customize &amp; Arrange</h2>
+        <button type="button" class="mini-btn is-close" id="btnCloseSettings">Close</button>
+      </div>
+
+      <div class="drawer-tabs" role="tablist">
+        <button type="button" class="dtab is-active" data-tab="key">Selected Key</button>
+        <button type="button" class="dtab" data-tab="patterns">Pattern Chords</button>
+        <button type="button" class="dtab" data-tab="connect">Offline Link</button>
+        <button type="button" class="dtab" data-tab="layout">Profiles</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Tab 1: Key Editor -->
+        <div class="tab-pane is-active" data-pane="key">
+          <div class="field">
+            <label for="editKeySelect">Key to Edit (or tap any key on the phone)</label>
+            <select id="editKeySelect"></select>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="editLabel">Label</label>
+              <input type="text" id="editLabel" maxlength="16" />
+            </div>
+            <div class="field">
+              <label for="editSub">Sub-label</label>
+              <input type="text" id="editSub" maxlength="16" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="editActionType">Action Type</label>
+              <select id="editActionType">
+                <option value="shortcut">PC Shortcut Combo</option>
+                <option value="text">Type Text Snippet</option>
+                <option value="layer">Switch Layer (L1/L2/L3)</option>
+                <option value="mouse_open">Open Trackpad / Mouse</option>
+                <option value="mic_open">Open Microphone / PTT</option>
+                <option value="typing_open">Open Typing Bar</option>
+                <option value="mouse_click">Mouse Click (left/right)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="editCombo">Combo / Value</label>
+              <input type="text" id="editCombo" placeholder="e.g. ctrl+c or win+d" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="editSize">Size (<span id="editSizeVal">18</span>%)</label>
+              <input type="range" id="editSize" min="10" max="28" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="editAccent">Accent</label>
+              <select id="editAccent">
+                <option value="cyan">Cyan</option>
+                <option value="emerald">Emerald</option>
+                <option value="amber">Amber</option>
+                <option value="slate">Neutral Slate</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="editPosX">X Position (<span id="editPosXVal">50</span>%)</label>
+              <input type="range" id="editPosX" min="6" max="94" step="0.5" />
+            </div>
+            <div class="field">
+              <label for="editPosY">Y Position (<span id="editPosYVal">50</span>%)</label>
+              <input type="range" id="editPosY" min="12" max="90" step="0.5" />
+            </div>
+          </div>
+          <div class="drawer-actions">
+            <button type="button" class="primary-btn" id="btnSaveKey">Apply Changes</button>
+            <button type="button" class="pill-btn" id="btnDrawerArrange">Drag Keys on Screen</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Pattern Chords -->
+        <div class="tab-pane" data-pane="patterns">
+          <p class="help-text">Drag your finger across 2 or more circular rings on the phone screen to fire a custom chord shortcut.</p>
+          <div id="patternList" class="pattern-list"></div>
+          <div class="field-row">
+            <div class="field">
+              <label for="newPatSeq">Sequence (e.g. 1-2-3)</label>
+              <input type="text" id="newPatSeq" placeholder="2-3-4" />
+            </div>
+            <div class="field">
+              <label for="newPatLabel">Name</label>
+              <input type="text" id="newPatLabel" placeholder="Select All" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="newPatCombo">Shortcut Combo</label>
+              <input type="text" id="newPatCombo" placeholder="ctrl+a" />
+            </div>
+            <div class="field" style="display:flex;align-items:flex-end;">
+              <button type="button" class="primary-btn" id="btnAddPattern" style="width:100%;">Add Pattern</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Offline Link -->
+        <div class="tab-pane" data-pane="connect">
+          <p class="help-text">Connect without internet using your phone's <strong>Mobile Hotspot</strong> (data OFF) or <strong>USB Tethering</strong>, then run <code>pc-bridge/server.py</code> on your PC.</p>
+          <div class="field">
+            <label for="wsUrlInput">PC Bridge WebSocket URL</label>
+            <input type="text" id="wsUrlInput" placeholder="ws://192.168.43.100:8766" />
+          </div>
+          <div class="drawer-actions">
+            <button type="button" class="primary-btn" id="btnConnectWs">Connect to PC</button>
+            <button type="button" class="pill-btn" id="btnDisconnectWs">Demo Mode</button>
+          </div>
+          <div class="info-box">
+            <strong>Live Mic Tip:</strong> On Windows, install VB-Cable and start the bridge with
+            <code>python server.py --audio-device "CABLE Input"</code> so Discord/Zoom/Meet see your phone as a real PC microphone.
+          </div>
+        </div>
+
+        <!-- Tab 4: Profiles & Reset -->
+        <div class="tab-pane" data-pane="layout">
+          <p class="help-text">Switch layers or back up your custom Redmi 14C 5G key positions as JSON.</p>
+          <div class="drawer-actions" style="flex-wrap:wrap;">
+            <button type="button" class="pill-btn" data-layer-pick="1">Layer 1 · General</button>
+            <button type="button" class="pill-btn" data-layer-pick="2">Layer 2 · Coding</button>
+            <button type="button" class="pill-btn" data-layer-pick="3">Layer 3 · Media</button>
+          </div>
+          <hr class="sep" />
+          <div class="drawer-actions" style="flex-wrap:wrap;">
+            <button type="button" class="primary-btn" id="btnExportJson">Export JSON</button>
+            <button type="button" class="pill-btn" id="btnImportJson">Import JSON</button>
+            <button type="button" class="danger-btn" id="btnResetLayout">Reset to Sketch</button>
+            <input type="file" id="importFileInput" accept="application/json" hidden />
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
